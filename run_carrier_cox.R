@@ -1,16 +1,35 @@
 # Usage (from this folder):
-#   Rscript run_carrier_cox.R mutations.tsv clinical.tsv results.tsv [coding|missense|splice]
+#   Rscript run_carrier_cox.R mutations.tsv clinical.tsv results.tsv
+#           [--set coding|missense|splice] [--covariates COL,COL] [--strata COL,COL]
 # mutations.tsv needs GPN-Star score columns (m447, p243, v100): your own, or added by score_mutations.py.
+# --covariates / --strata take comma-separated column names from clinical.tsv; variant_class (created from
+# the mutations) can also be used. Default: no covariates or strata. The paper used
+#   --covariates age,sex --strata center,variant_class
 args <- commandArgs(trailingOnly = TRUE)
-if (!length(args) %in% 3:4) stop("usage: Rscript run_carrier_cox.R mutations.tsv clinical.tsv results.tsv [coding|missense|splice]")
+opt <- list(set = "coding", covariates = "none", strata = "none")
+files <- character(0)
+i <- 1
+while (i <= length(args)) {
+  if (startsWith(args[i], "--")) {
+    key <- sub("^--", "", args[i])
+    if (!key %in% names(opt) || i == length(args)) stop("unknown or incomplete option: ", args[i])
+    opt[[key]] <- args[i + 1]
+    i <- i + 2
+  } else {
+    files <- c(files, args[i])
+    i <- i + 1
+  }
+}
+if (length(files) != 3) stop("usage: Rscript run_carrier_cox.R mutations.tsv clinical.tsv results.tsv [options]")
+cols <- function(x) if (x %in% c("", "none")) character(0) else trimws(strsplit(x, ",")[[1]])
 
 source("carrier_cox.R")
-mutations <- read.delim(args[1], stringsAsFactors = FALSE)
-clinical <- read.delim(args[2], stringsAsFactors = FALSE)
-carriers <- mutations_to_carriers(mutations, clinical, if (length(args) == 4) args[4] else "coding")
-res <- carrier_cox(carriers)
+mutations <- read.delim(files[1], stringsAsFactors = FALSE, check.names = FALSE)
+clinical <- read.delim(files[2], stringsAsFactors = FALSE, check.names = FALSE)
+carriers <- mutations_to_carriers(mutations, clinical, opt$set)
+res <- carrier_cox(carriers, covariates = cols(opt$covariates), strata = cols(opt$strata))
 num <- vapply(res, is.numeric, logical(1))
 res[num] <- lapply(res[num], signif, digits = 4)
-write.table(res, args[3], sep = "\t", quote = FALSE, row.names = FALSE, na = "")
-cat(sprintf("%d carriers; %d gene-cancer pairs tested, %d at FDR < 0.05\n",
-            nrow(carriers), nrow(res), sum(res$ACAT_FDR < 0.05)))
+write.table(res, files[3], sep = "\t", quote = FALSE, row.names = FALSE, na = "")
+cat(sprintf("%s set; covariates: %s; strata: %s\n%d carriers; %d gene-cancer pairs tested, %d at FDR < 0.05\n",
+            opt$set, opt$covariates, opt$strata, nrow(carriers), nrow(res), sum(res$ACAT_FDR < 0.05)))

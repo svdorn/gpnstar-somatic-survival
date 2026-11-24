@@ -6,12 +6,15 @@ track real-world treatment decisions* (Dorn et al.).
 For each gene-cancer pair, the model asks whether, among patients who carry a mutation in that gene, a more
 deleterious GPN-Star score predicts overall survival.
 
-    Surv(os_time, os_status) ~ z + age [+ sex] + strata(center, variant_class)
+    Surv(os_time, os_status) ~ z + <covariates> + strata(<strata>)
 
 - **Score:** `z` is the patient's most deleterious GPN-Star log-likelihood ratio (LLR) in the gene, multiplied by -1
   and standardized within the pair. An HR above 1 means more deleterious variants go with worse survival.
-- **Sex:** included only when both sexes are present in the pair.
-- **Strata:** center and variant class, each used when it varies within the pair.
+- **Covariates and strata:** any columns of the clinical table, chosen by name. `variant_class` is created from the
+  mutations and can also be used. Each is used in a pair only when it varies within that pair. There are none by
+  default.
+- **Missing values:** patients missing any chosen column are dropped from the pair.
+- **The paper's model:** `--covariates age,sex --strata center,variant_class`, used in the example below.
 - **Testable pairs:** at least 20 carriers and 10 deaths. A fit is dropped when |log HR| > 5 or SE > 10.
 - **Models and testing:** the three GPN-Star models (m447, p243, v100) are fit separately. Their P values are
   combined with ACAT, and the FDR is Benjamini-Hochberg within each cancer type.
@@ -42,12 +45,18 @@ fine for small lists. For a whole cohort, first download the three `data/gpn-sta
 
 **3. Run the model.**
 
-    Rscript run_carrier_cox.R mutations_scored.tsv clinical.tsv results.tsv [coding|missense|splice]
+    Rscript run_carrier_cox.R mutations_scored.tsv clinical.tsv results.tsv \
+        [--set coding|missense|splice] [--covariates COL,COL,...] [--strata COL,COL,...]
 
-To try step 3 on simulated data with scores already filled in (no real patients; GENE1 has a built-in effect):
+`--covariates` and `--strata` take comma-separated column names. Without them the model has no covariates and no
+strata.
+
+**Example.** This runs the paper's model on simulated data with scores already filled in (no real patients; GENE1
+has a built-in effect):
 
     Rscript example/make_example_data.R
-    Rscript run_carrier_cox.R example/mutations.tsv example/clinical.tsv example/results.tsv
+    Rscript run_carrier_cox.R example/mutations.tsv example/clinical.tsv example/results.tsv \
+        --covariates age,sex --strata center,variant_class
 
 ## Inputs
 
@@ -68,13 +77,13 @@ analyses use them to exclude patients with other mutations in the gene.
 | Column | Meaning |
 |---|---|
 | `patient_id` | Patient, as in mutations.tsv |
-| `cancer`, `center` | Cancer type (each gene-cancer pair is tested separately); sequencing center (stratum) |
-| `age`, `sex` | Age at sequencing; sex (e.g. 1 = male, 0 = female) |
+| `cancer` | Cancer type; each gene-cancer pair is tested separately |
 | `os_time`, `os_status` | Overall survival from sequencing; status 1 = died, 0 = censored |
+| any others | Available as `--covariates` or `--strata` (the example has `age`, `sex`, `center`) |
 
 ## Variant sets
 
-| Set | Carriers | `variant_class` stratum |
+| Set | Carriers | `variant_class` |
 |---|---|---|
 | `coding` (default) | Any scored missense, splice, nonsense, nonstop or start-loss SNV in the gene | LoF if any LoF SNV, else splice if any, else missense |
 | `missense` | Scored missense SNVs, and no other coding mutation in the gene | Constant |
@@ -93,6 +102,8 @@ for each model.
 - **Cohort:** AACR Project GENIE v19.0, one sample per patient. UMIAMI was excluded. Cancer types needed at least 50
   patients and 20 deaths. Genes were the 633 genes of the IntOGen Compendium of cancer driver genes.
 - **Scores:** GENIE mutations (hg19) were scored with `score_mutations.py --hg19`.
+- **Model:** `--covariates age,sex --strata center,variant_class`, run separately with `--set coding`, `missense` and
+  `splice`.
 
 GENIE data are available from AACR Project GENIE under its terms of access and are not redistributed here.
 GPN-Star scores: Ye, Benegas et al., *Nature* (2026), released under Apache-2.0.

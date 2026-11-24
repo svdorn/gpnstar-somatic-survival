@@ -3,10 +3,13 @@
 # Within each gene-cancer pair, among patients who carry a mutation in the gene, does a more
 # deleterious GPN-Star score predict overall survival?
 #
-#   Surv(os_time, os_status) ~ z + age [+ sex] + strata(center, variant_class)
+#   Surv(os_time, os_status) ~ z + <covariates> + strata(<strata>)
 #
+# By default there are no covariates or strata. The paper used
+#   covariates = c("age", "sex"), strata = c("center", "variant_class")   (see the README example).
 # z is the patient's most deleterious GPN-Star log-likelihood ratio (LLR) in the gene, multiplied by -1
 # and standardized within the pair, so HR > 1 means more deleterious variants go with worse survival.
+# Covariates and strata are column names; each is used in a pair only if it varies within that pair.
 # Each GPN-Star model (m447, p243, v100) is fit separately, the P values are combined with ACAT, and the
 # Benjamini-Hochberg FDR is computed within each cancer type.
 
@@ -54,18 +57,19 @@ mutations_to_carriers <- function(mutations, clinical, variant_set = c("coding",
 }
 
 # Fit one gene-cancer pair with one score column. Returns NULL when the pair is not testable.
-fit_pair <- function(d, score, min_carriers = 20, min_deaths = 10) {
-  d <- d[is.finite(d[[score]]), ]
+fit_pair <- function(d, score, covariates, strata, min_carriers = 20, min_deaths = 10) {
+  d <- d[is.finite(d[[score]]) & complete.cases(d[, c("os_time", "os_status", covariates, strata)]), ]
   if (nrow(d) < min_carriers || sum(d$os_status) < min_deaths) return(NULL)
 
   d$z <- as.numeric(scale(-d[[score]]))
   if (length(unique(d$z)) < 3 || !all(is.finite(d$z))) return(NULL)
 
-  # Sex only when it varies; stratify by whichever of center and variant class varies.
-  terms <- c("z", "age", if (length(unique(d$sex)) > 1) "sex")
-  strata <- c(if (length(unique(d$center)) > 1) "center",
-              if (length(unique(d$variant_class)) > 1) "variant_class")
-  if (length(strata)) terms <- c(terms, sprintf("strata(%s)", paste(strata, collapse = ", ")))
+  # Use each covariate and stratum only when it varies within the pair.
+  varies <- function(cols) cols[vapply(cols, function(v) length(unique(d[[v]])) > 1, logical(1))]
+  q <- function(cols) sprintf("`%s`", cols)
+  terms <- c("z", q(varies(covariates)))
+  s <- varies(strata)
+  if (length(s)) terms <- c(terms, sprintf("strata(%s)", paste(q(s), collapse = ", ")))
   formula <- as.formula(paste("Surv(os_time, os_status) ~", paste(terms, collapse = " + ")))
 
   fit <- tryCatch(suppressWarnings(coxph(formula, data = d)), error = function(e) NULL)
@@ -91,14 +95,18 @@ acat <- function(p) {
 }
 
 # Run every gene-cancer pair in `carriers` (one row per patient and gene).
-carrier_cox <- function(carriers, min_carriers = 20, min_deaths = 10) {
+# covariates / strata: column names (character vectors; character(0) for none).
+carrier_cox <- function(carriers, covariates = character(0), strata = character(0),
+                        min_carriers = 20, min_deaths = 10) {
+  missing <- setdiff(c("gene", "cancer", "os_time", "os_status", covariates, strata), names(carriers))
+  if (length(missing)) stop("missing columns: ", paste(missing, collapse = ", "))
   scores <- SCORES[SCORES %in% names(carriers)]
   pair <- paste(carriers$gene, carriers$cancer, sep = "\t")
   big <- names(which(table(pair) >= min_carriers))
   groups <- split(carriers[pair %in% big, ], pair[pair %in% big])
 
   rows <- lapply(groups, function(d) {
-    fits <- lapply(scores, function(s) fit_pair(d, s, min_carriers, min_deaths))
+    fits <- lapply(scores, function(s) fit_pair(d, s, covariates, strata, min_carriers, min_deaths))
     fits <- fits[!vapply(fits, is.null, logical(1))]
     if (!length(fits)) return(NULL)
     out <- data.frame(gene = d$gene[1], cancer = d$cancer[1],
