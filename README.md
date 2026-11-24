@@ -16,61 +16,106 @@ deleterious GPN-Star score predicts overall survival.
 - **Missing values:** patients missing any chosen column are dropped from the pair.
 - **The paper's model:** `--covariates age,sex --strata center,variant_class`, used in the example below.
 - **Testable pairs:** at least 20 carriers and 10 deaths. A fit is dropped when |log HR| > 5 or SE > 10.
-- **Models and testing:** the three GPN-Star models (m447, p243, v100) are fit separately. Their P values are
+- **Models and testing:** each GPN-Star model in the input (m447, p243, v100) is fit separately. Their P values are
   combined with ACAT, and the FDR is Benjamini-Hochberg within each cancer type.
 
 ## Requirements
 
 - **R** with the `survival` package, for the model.
-- **Python 3** with `polars`, for the score lookup (`pip install polars`). Add `pyliftover` if your coordinates are
-  hg19.
+- **Python 3** with `polars` (`pip install polars`), only if you need to look up GPN-Star scores. Add `pyliftover`
+  if your coordinates are hg19.
 
 ## Run
 
-From this folder:
+Run everything from this folder. Which path you take depends on whether your mutation file already has GPN-Star
+scores, i.e. columns named `m447`, `p243` and/or `v100`.
 
-**1. Test the GPN-Star lookup.** Do this before scoring a full mutation list. It fetches six known variants from the
-public GPN-Star release (a minute or two) and checks the scores:
+### A. Your mutations already have GPN-Star scores
 
-    python test/test_lookup.py            # add --hg19 to also test the hg19 -> hg38 liftover
+Run the model directly:
 
-**2. Add GPN-Star scores to your mutations.** Skip this step if your mutation file already has `m447`, `p243` and
-`v100` columns.
+    Rscript run_carrier_cox.R mutations.tsv clinical.tsv results.tsv [options]
+
+Any subset of the three score columns works; the model is fit for each column present.
+
+### B. Your mutations do not have GPN-Star scores
+
+Look the scores up first. You need `chrom`, `pos`, `ref` and `alt` for each mutation.
+
+**1. Test the lookup.** This fetches six known variants from the public GPN-Star release (a minute or two) and checks
+the scores against expected values. It should print `PASS: GPN-Star lookup works`.
+
+    python test/test_lookup.py            # add --hg19 if your coordinates are hg19
+
+**2. Add the scores.**
 
     python score_mutations.py mutations.tsv mutations_scored.tsv [--hg19]
 
-Scores are read from https://huggingface.co/datasets/songlab/gpn-star-scores (hg38, pinned release). Remote reads are
-fine for small lists. For a whole cohort, first download the three `data/gpn-star-hg38-*-200m/llr` folders (about
-59 GB each), then add `--scores <local data folder>`.
+The output is your file with `m447`, `p243` and `v100` added:
+- Rows that are not single-nucleotide variants (e.g. indels), or have no score, are left empty.
+- If the file already has score columns, they are replaced.
+- The script reports how many SNVs were scored.
 
-**3. Run the model.**
+Scores are read from https://huggingface.co/datasets/songlab/gpn-star-scores (hg38, pinned release). Reading remotely
+is fine for small lists but slow for a whole cohort. In that case, download the scores once (about 59 GB per model):
 
-    Rscript run_carrier_cox.R mutations_scored.tsv clinical.tsv results.tsv \
-        [--set coding|missense|splice] [--covariates COL,COL,...] [--strata COL,COL,...]
+    huggingface-cli download songlab/gpn-star-scores --repo-type dataset \
+        --revision 5c799b2ec6aa089f0caa8294ae72adb4510f81ae \
+        --include "data/gpn-star-hg38-*-200m/llr/*" --local-dir gpn_star_scores
 
-`--covariates` and `--strata` take comma-separated column names. Without them the model has no covariates and no
-strata.
+and add `--scores gpn_star_scores/data`.
 
-**Example.** This runs the paper's model on simulated data with scores already filled in (no real patients; GENE1
-has a built-in effect):
+**3. Run the model** on the scored file:
+
+    Rscript run_carrier_cox.R mutations_scored.tsv clinical.tsv results.tsv [options]
+
+Running the model on a file without score columns stops with `mutations need at least one score column`.
+
+### Example
+
+This runs the paper's model on simulated data with scores already filled in (path A; no real patients; GENE1 has a
+built-in effect):
 
     Rscript example/make_example_data.R
     Rscript run_carrier_cox.R example/mutations.tsv example/clinical.tsv example/results.tsv \
         --covariates age,sex --strata center,variant_class
 
+## Options
+
+**`run_carrier_cox.R mutations.tsv clinical.tsv results.tsv [options]`**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--set` | `coding` | Which carriers to test: `coding`, `missense` or `splice` (see Variant sets) |
+| `--covariates` | none | Comma-separated column names, e.g. `age,sex` |
+| `--strata` | none | Comma-separated column names, e.g. `center,variant_class` |
+
+Column names that don't exist stop the run with `missing columns: ...`.
+
+**`score_mutations.py mutations.tsv output.tsv [options]`**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--hg19` | off (hg38) | Input coordinates are hg19; lift them to hg38 first (needs `pyliftover`) |
+| `--chain FILE` | downloaded by `pyliftover` | Local hg19ToHg38 chain file for `--hg19`, e.g. on a machine without internet |
+| `--scores DIR` | Hugging Face release | Folder holding `gpn-star-hg38-<model>-200m/llr/llr_chr*.parquet`, e.g. a local download |
+
+**`test/test_lookup.py [options]`** takes `--hg19` (also test the liftover) and `--scores DIR` (test a local download
+instead of the remote release).
+
 ## Inputs
 
 **mutations.tsv**, one row per mutation:
 
-| Column | Meaning |
-|---|---|
-| `patient_id`, `gene` | Patient (one tumor sample per patient) and gene |
-| `variant_class` | MAF `Variant_Classification`, or `missense` / `splice` / `lof` / `indel` |
-| `chrom`, `pos`, `ref`, `alt` | Needed for step 2 only; hg38, or hg19 with `--hg19` |
-| `m447`, `p243`, `v100` | GPN-Star LLRs, from step 2 or your own source (any subset of the three works) |
+| Column | Required | Meaning |
+|---|---|---|
+| `patient_id`, `gene` | always | Patient (one tumor sample per patient) and gene |
+| `variant_class` | always | MAF `Variant_Classification`, or `missense` / `splice` / `lof` / `indel` |
+| `chrom`, `pos`, `ref`, `alt` | path B | Genomic position and alleles; hg38, or hg19 with `--hg19` |
+| `m447`, `p243`, `v100` | path A | GPN-Star LLRs (lower = more deleterious); any subset of the three |
 
-Only single-nucleotide variants are scored. Keep indels in the file anyway: the missense-only and splice-only
-analyses use them to exclude patients with other mutations in the gene.
+Keep indels in the file even though they are not scored. The missense-only and splice-only analyses use them to
+exclude patients with other mutations in the gene.
 
 **clinical.tsv**, one row per patient:
 
@@ -101,7 +146,7 @@ for each model.
 
 - **Cohort:** AACR Project GENIE v19.0, one sample per patient. UMIAMI was excluded. Cancer types needed at least 50
   patients and 20 deaths. Genes were the 633 genes of the IntOGen Compendium of cancer driver genes.
-- **Scores:** GENIE mutations (hg19) were scored with `score_mutations.py --hg19`.
+- **Scores:** GENIE mutations (hg19) were scored with `score_mutations.py --hg19` (path B).
 - **Model:** `--covariates age,sex --strata center,variant_class`, run separately with `--set coding`, `missense` and
   `splice`.
 
