@@ -4,8 +4,9 @@
 Usage:
     python score_mutations.py mutations.tsv scored.tsv [--hg19 [--chain FILE]] [--scores DIR]
 
-mutations.tsv is tab-separated with columns chrom, pos, ref, alt; all other columns are kept. Only
-single-nucleotide variants are scored; other rows (e.g. indels) are kept with empty scores.
+mutations.tsv is tab-separated with columns chrom, pos, ref, alt, or a MAF (Chromosome, Start_Position,
+Reference_Allele, Tumor_Seq_Allele2); all other columns are kept. Only single-nucleotide variants are scored;
+other rows (e.g. indels) are kept with empty scores.
 
 Scores are the GPN-Star calibrated log-likelihood ratios (llr_calibrated, hg38; lower = more deleterious)
 from the public release https://huggingface.co/datasets/songlab/gpn-star-scores, read over HTTPS by default.
@@ -26,6 +27,7 @@ MODELS = ["m447", "p243", "v100"]
 CHROMS = {str(c) for c in range(1, 23)} | {"X", "Y"}
 BASES = {"A", "C", "G", "T"}
 COMP = str.maketrans("ACGT", "TGCA")
+MAF_NAMES = {"chrom": "Chromosome", "pos": "Start_Position", "ref": "Reference_Allele", "alt": "Tumor_Seq_Allele2"}
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("mutations")
@@ -35,14 +37,16 @@ ap.add_argument("--chain", default=None, help="local hg19ToHg38 chain file for -
 ap.add_argument("--scores", default=HF_SCORES, help="folder holding gpn-star-hg38-<model>-200m/llr/")
 args = ap.parse_args()
 
-mut = pl.read_csv(args.mutations, separator="\t", infer_schema_length=0)  # every column read as text
-for col in ("chrom", "pos", "ref", "alt"):
-    if col not in mut.columns:
-        sys.exit(f"missing column: {col}")
+# every column read as text; "#" lines (a MAF's "#version" header) skipped
+mut = pl.read_csv(args.mutations, separator="\t", infer_schema_length=0, comment_prefix="#")
+col = {c: c if c in mut.columns else maf for c, maf in MAF_NAMES.items()}
+if any(c not in mut.columns for c in col.values()):
+    sys.exit("missing columns: need chrom, pos, ref, alt (or MAF Chromosome, Start_Position, Reference_Allele, "
+             "Tumor_Seq_Allele2)")
 mut = mut.with_row_index("_row")
 
 # single-nucleotide variants, chromosome names without "chr"
-snv = (mut.select("_row", "chrom", "pos", "ref", "alt")
+snv = (mut.select("_row", *[pl.col(col[c]).alias(c) for c in MAF_NAMES])
        .with_columns(pl.col("chrom").str.replace("^chr", ""), pl.col("pos").cast(pl.Int64, strict=False))
        .filter(pl.col("ref").is_in(BASES) & pl.col("alt").is_in(BASES) & pl.col("pos").is_not_null()))
 

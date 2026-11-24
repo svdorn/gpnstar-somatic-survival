@@ -9,7 +9,8 @@ deleterious GPN-Star score predicts overall survival.
     Surv(os_time, os_status) ~ z + <covariates> + strata(<strata>)
 
 - **Score:** `z` is the patient's most deleterious GPN-Star log-likelihood ratio (LLR) in the gene, multiplied by -1
-  and standardized within the pair. An HR above 1 means more deleterious variants go with worse survival.
+  and standardized within the pair. HRs are per standard deviation of the score within the pair. An HR above 1 means
+  more deleterious variants go with worse survival.
 - **Covariates and strata:** any columns of the clinical table, chosen by name. `variant_class` is created from the
   mutations and can also be used. Each is used in a pair only when it varies within that pair. There are none by
   default.
@@ -25,10 +26,17 @@ deleterious GPN-Star score predicts overall survival.
 - **Python 3** with `polars` (`pip install polars`), only if you need to look up GPN-Star scores. Add `pyliftover`
   if your coordinates are hg19.
 
+Tested with R 4.3.1 and 4.5.1 (survival 3.8-3), and Python 3.11 with polars 1.31 and 2.1 and pyliftover 0.4.1.
+
 ## Run
 
-Run everything from this folder. Which path you take depends on whether your mutation file already has GPN-Star
-scores, i.e. columns named `m447`, `p243` and/or `v100`.
+Run everything from this folder. First check that the model gives the expected results on your R installation.
+This takes a few seconds and should print `PASS: model reproduces example/results.tsv`:
+
+    Rscript test/test_model.R
+
+Which path you take next depends on whether your mutation file already has GPN-Star scores, i.e. columns named
+`m447`, `p243` and/or `v100`.
 
 ### A. Your mutations already have GPN-Star scores
 
@@ -105,17 +113,22 @@ instead of the remote release).
 
 ## Inputs
 
-**mutations.tsv**, one row per mutation:
+**mutations.tsv**, one row per mutation. A MAF works as it is: its standard column names are used when the short
+names are absent.
 
-| Column | Required | Meaning |
-|---|---|---|
-| `patient_id`, `gene` | always | Patient (one tumor sample per patient) and gene |
-| `variant_class` | always | MAF `Variant_Classification`, or `missense` / `splice` / `lof` / `indel` |
-| `chrom`, `pos`, `ref`, `alt` | path B | Genomic position and alleles; hg38, or hg19 with `--hg19` |
-| `m447`, `p243`, `v100` | path A | GPN-Star LLRs (lower = more deleterious); any subset of the three |
+| Column | MAF name | Required | Meaning |
+|---|---|---|---|
+| `patient_id` | `Tumor_Sample_Barcode` | always | Patient (one tumor sample per patient) |
+| `gene` | `Hugo_Symbol` | always | Gene |
+| `variant_class` | `Variant_Classification` | always | MAF classification, VEP consequence (e.g. `missense_variant`), or `missense` / `splice` / `lof` / `indel` |
+| `chrom`, `pos`, `ref`, `alt` | `Chromosome`, `Start_Position`, `Reference_Allele`, `Tumor_Seq_Allele2` | path B | Genomic position and alleles; hg38, or hg19 with `--hg19` |
+| `m447`, `p243`, `v100` | | path A | GPN-Star LLRs (lower = more deleterious); any subset of the three |
 
-Keep indels in the file even though they are not scored. The missense-only and splice-only analyses use them to
-exclude patients with other mutations in the gene.
+- **MAF names:** `patient_id` is then the sample barcode, so `patient_id` in clinical.tsv must hold the same barcodes.
+- **VEP terms:** where several are joined by `&` or `,`, the first (most severe) is used.
+- **Other classes** (silent, intron, UTR, ...) are ignored, and the run reports how many rows it ignored.
+- **Indels:** keep them in the file even though they are not scored. The missense-only and splice-only analyses use
+  them to exclude patients with other mutations in the gene.
 
 **clinical.tsv**, one row per patient:
 
@@ -123,8 +136,14 @@ exclude patients with other mutations in the gene.
 |---|---|
 | `patient_id` | Patient, as in mutations.tsv |
 | `cancer` | Cancer type; each gene-cancer pair is tested separately |
-| `os_time`, `os_status` | Overall survival from sequencing; status 1 = died, 0 = censored |
+| `os_time` | Overall survival from sequencing, in any unit |
+| `os_status` | 1 = died, 0 = censored (cBioPortal's `1:DECEASED` / `0:LIVING` also work) |
 | any others | Available as `--covariates` or `--strata` (the example has `age`, `sex`, `center`) |
+
+- **The cohort** is the patients in clinical.tsv. Carriers without a row are left out, and the run reports how many.
+- **Repeated patients** stop the run; keep one row (one tumor sample) per patient.
+
+Lines starting with `#` at the top of either file, such as a MAF's `#version` line, are skipped.
 
 ## Variant sets
 

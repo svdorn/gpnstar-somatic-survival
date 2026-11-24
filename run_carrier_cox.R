@@ -2,6 +2,7 @@
 #   Rscript run_carrier_cox.R mutations.tsv clinical.tsv results.tsv
 #           [--set coding|missense|splice] [--covariates COL,COL] [--strata COL,COL]
 # mutations.tsv needs GPN-Star score columns (m447, p243, v100): your own, or added by score_mutations.py.
+# It can be a MAF (Tumor_Sample_Barcode, Hugo_Symbol, Variant_Classification).
 # --covariates / --strata take comma-separated column names from clinical.tsv; variant_class (created from
 # the mutations) can also be used. Default: no covariates or strata. The paper used
 #   --covariates age,sex --strata center,variant_class
@@ -24,8 +25,13 @@ if (length(files) != 3) stop("usage: Rscript run_carrier_cox.R mutations.tsv cli
 cols <- function(x) if (x %in% c("", "none")) character(0) else trimws(strsplit(x, ",")[[1]])
 
 source("carrier_cox.R")
-mutations <- read.delim(files[1], stringsAsFactors = FALSE, check.names = FALSE)
-clinical <- read.delim(files[2], stringsAsFactors = FALSE, check.names = FALSE)
+read_tsv <- function(f) {   # skips leading "#" lines, e.g. a MAF's "#version" header
+  top <- readLines(f, n = 100)
+  read.delim(f, skip = match(FALSE, startsWith(top, "#"), nomatch = 1) - 1, stringsAsFactors = FALSE,
+             check.names = FALSE)
+}
+mutations <- read_tsv(files[1])
+clinical <- read_tsv(files[2])
 carriers <- mutations_to_carriers(mutations, clinical, opt$set)
 res <- carrier_cox(carriers, covariates = cols(opt$covariates), strata = cols(opt$strata))
 num <- vapply(res, is.numeric, logical(1))

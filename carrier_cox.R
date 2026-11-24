@@ -8,7 +8,8 @@
 # By default there are no covariates or strata. The paper used
 #   covariates = c("age", "sex"), strata = c("center", "variant_class")   (see the README example).
 # z is the patient's most deleterious GPN-Star log-likelihood ratio (LLR) in the gene, multiplied by -1
-# and standardized within the pair, so HR > 1 means more deleterious variants go with worse survival.
+# and standardized within the pair, so HR > 1 means more deleterious variants go with worse survival
+# (HR per standard deviation of the score).
 # Covariates and strata are column names; each is used in a pair only if it varies within that pair.
 # Each GPN-Star model (m447, p243, v100) is fit separately, the P values are combined with ACAT, and the
 # Benjamini-Hochberg FDR is computed within each cancer type.
@@ -17,11 +18,33 @@ library(survival)
 
 SCORES <- c(M = "m447", P = "p243", V = "v100")
 
-# MAF Variant_Classification (or the short names) -> variant class. Other classes (silent, UTR, ...) are ignored.
+# MAF Variant_Classification, VEP consequence or short name -> variant class.
+# Other classes (silent, intron, UTR, ...) are ignored.
 CLASS <- c(Missense_Mutation = "missense", Splice_Site = "splice", Splice_Region = "splice",
            Nonsense_Mutation = "lof", Nonstop_Mutation = "lof", Translation_Start_Site = "lof",
            Frame_Shift_Del = "indel", Frame_Shift_Ins = "indel", In_Frame_Del = "indel", In_Frame_Ins = "indel",
+           missense_variant = "missense", splice_acceptor_variant = "splice", splice_donor_variant = "splice",
+           splice_region_variant = "splice", stop_gained = "lof", stop_lost = "lof", start_lost = "lof",
+           frameshift_variant = "indel", inframe_deletion = "indel", inframe_insertion = "indel",
            missense = "missense", splice = "splice", lof = "lof", indel = "indel")
+
+# Standard MAF column names, used when patient_id / gene / variant_class are absent.
+MAF_NAMES <- c(patient_id = "Tumor_Sample_Barcode", gene = "Hugo_Symbol", variant_class = "Variant_Classification")
+
+require_columns <- function(d, cols, what) {
+  missing <- setdiff(cols, names(d))
+  if (length(missing)) stop(what, "missing columns: ", paste(missing, collapse = ", "), call. = FALSE)
+}
+
+# 0/1; also accepts TRUE/FALSE and cBioPortal's "1:DECEASED" / "0:LIVING".
+os_status_01 <- function(x) {
+  if (is.factor(x)) x <- as.character(x)
+  y <- if (is.character(x)) suppressWarnings(as.numeric(sub(":.*", "", x))) else as.numeric(x)
+  bad <- !is.na(x) & !x %in% "" & !y %in% c(0, 1)
+  if (any(bad)) stop("os_status must be 1 (died) or 0 (censored), or cBioPortal's 1:DECEASED / 0:LIVING; found '",
+                     x[bad][1], "'", call. = FALSE)
+  y
+}
 
 # Mutations (one row per mutation) + clinical (one row per patient) -> one row per patient and gene.
 #   variant_set = "coding":   carriers of any scored coding SNV; class = lof > splice > missense
@@ -29,10 +52,25 @@ CLASS <- c(Missense_Mutation = "missense", Splice_Site = "splice", Splice_Region
 #   variant_set = "splice":   carriers of scored splice SNVs with no other coding mutation in the gene
 mutations_to_carriers <- function(mutations, clinical, variant_set = c("coding", "missense", "splice")) {
   variant_set <- match.arg(variant_set)
-  scores <- SCORES[SCORES %in% names(mutations)]
-  if (!length(scores)) stop("mutations need at least one score column: m447, p243 or v100")
   m <- mutations
-  m$cls <- unname(CLASS[m$variant_class])
+  for (k in names(MAF_NAMES)) if (!k %in% names(m)) names(m)[names(m) == MAF_NAMES[[k]]] <- k
+  require_columns(m, c("patient_id", "gene", "variant_class"), "mutations: ")
+  require_columns(clinical, "patient_id", "clinical: ")
+  dup <- unique(clinical$patient_id[duplicated(clinical$patient_id)])
+  if (length(dup)) stop(sprintf("clinical has more than one row for %d patients (e.g. %s); keep one row per patient",
+                                length(dup), dup[1]), call. = FALSE)
+  scores <- SCORES[SCORES %in% names(m)]
+  if (!length(scores)) stop("mutations need at least one score column: m447, p243 or v100", call. = FALSE)
+
+  m$cls <- unname(CLASS[sub("[&,].*", "", m$variant_class)])   # VEP lists the most severe consequence first
+  if (all(is.na(m$cls))) stop("no variant_class is a coding class (MAF Variant_Classification, VEP consequence ",
+                              "or missense / splice / lof / indel)", call. = FALSE)
+  if (anyNA(m$cls)) {
+    n <- sort(table(m$variant_class[is.na(m$cls)], useNA = "ifany"), decreasing = TRUE)
+    top <- head(n, 5)
+    message(sprintf("ignored %d non-coding or unrecognised mutations (%s%s)", sum(n),
+                    paste(names(top), top, collapse = ", "), if (length(n) > 5) ", ..." else ""))
+  }
   m <- m[!is.na(m$cls), ]
   key <- paste(m$patient_id, m$gene, sep = "\r")
   scored <- m$cls != "indel" & is.finite(m[[scores[1]]])
@@ -53,6 +91,11 @@ mutations_to_carriers <- function(mutations, clinical, variant_set = c("coding",
     spl <- tapply(m$cls == "splice", key, any)[key[first]]
     ifelse(lof, "lof", ifelse(spl, "splice", "missense"))
   }
+
+  ids <- unique(car$patient_id)
+  n_out <- sum(!ids %in% clinical$patient_id)
+  if (length(ids) && n_out == length(ids)) stop("no carrier's patient_id is in clinical", call. = FALSE)
+  if (n_out) message(sprintf("%d of %d carrier patients are not in clinical and are left out", n_out, length(ids)))
   merge(car, clinical, by = "patient_id")
 }
 
@@ -98,8 +141,9 @@ acat <- function(p) {
 # covariates / strata: column names (character vectors; character(0) for none).
 carrier_cox <- function(carriers, covariates = character(0), strata = character(0),
                         min_carriers = 20, min_deaths = 10) {
-  missing <- setdiff(c("gene", "cancer", "os_time", "os_status", covariates, strata), names(carriers))
-  if (length(missing)) stop("missing columns: ", paste(missing, collapse = ", "))
+  require_columns(carriers, c("gene", "cancer", "os_time", "os_status", covariates, strata), "")
+  carriers$os_status <- os_status_01(carriers$os_status)
+  if (!is.numeric(carriers$os_time)) stop("os_time must be numeric", call. = FALSE)
   scores <- SCORES[SCORES %in% names(carriers)]
   pair <- paste(carriers$gene, carriers$cancer, sep = "\t")
   big <- names(which(table(pair) >= min_carriers))
@@ -119,6 +163,9 @@ carrier_cox <- function(carriers, covariates = character(0), strata = character(
     out$ACAT_P <- acat(sapply(fits, `[[`, "P"))
     out
   })
+  rows <- rows[!vapply(rows, is.null, logical(1))]
+  if (!length(rows)) stop(sprintf("no gene-cancer pair could be tested (each needs %d carriers, %d deaths and an ",
+                                  min_carriers, min_deaths), "estimable fit)", call. = FALSE)
 
   res <- do.call(rbind, rows)
   res$ACAT_FDR <- ave(res$ACAT_P, res$cancer, FUN = function(p) p.adjust(p, method = "BH"))
