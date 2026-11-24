@@ -151,7 +151,7 @@ for each model.
   `splice`.
 
 GENIE data are available from AACR Project GENIE under its terms of access and are not redistributed here.
-GPN-Star scores: Ye, Benegas et al., *Nature* (2026), released under Apache-2.0.
+GPN-Star scores: Ye et al., *Nature* (2026), released under Apache-2.0.
 
 ## License
 
