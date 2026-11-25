@@ -34,7 +34,7 @@ mutations <- read_tsv(files[1])
 clinical <- read_tsv(files[2])
 carriers <- mutations_to_carriers(mutations, clinical, opt$set)
 res <- carrier_cox(carriers, covariates = cols(opt$covariates), strata = cols(opt$strata))
-num <- vapply(res, is.numeric, logical(1))
+num <- vapply(res, is.numeric, logical(1)) & !names(res) %in% c("n_carriers", "n_deaths")
 res[num] <- lapply(res[num], signif, digits = 4)
 write.table(res, files[3], sep = "\t", quote = FALSE, row.names = FALSE, na = "")
 cat(sprintf("%s set; covariates: %s; strata: %s\n%d carriers; %d gene-cancer pairs tested, %d at FDR < 0.05\n",
