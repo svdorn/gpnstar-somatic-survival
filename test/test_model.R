@@ -6,7 +6,7 @@ if (!file.exists("run_carrier_cox.R")) stop("run from the repository folder: Rsc
 out <- tempfile(fileext = ".tsv")
 status <- system2(file.path(R.home("bin"), "Rscript"),
                   c("run_carrier_cox.R", "example/mutations.tsv", "example/clinical.tsv", out,
-                    "--covariates", "age,sex", "--strata", "center,variant_class"))
+                    "--covariates", "age,sex", "--strata", "center,variant_class", "--fdr-by", "cancer"))
 if (status != 0) stop("run_carrier_cox.R failed")
 
 source("test/same_results.R")

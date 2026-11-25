@@ -15,6 +15,6 @@ Rscript paper/prepare_genie.R "$GENIE" "$OUT"
 python score_mutations.py "$OUT/mutations.tsv" "$OUT/mutations_scored.tsv" --hg19 ${SCORES:+--scores "$SCORES"}
 for set in coding missense splice; do
   Rscript run_carrier_cox.R "$OUT/mutations_scored.tsv" "$OUT/clinical.tsv" "$OUT/results_$set.tsv" \
-    --set "$set" --covariates age,sex --strata center,variant_class
+    --set "$set" --covariates age,sex --strata center,variant_class --fdr-by cancer
 done
 Rscript paper/compare_results.R "$OUT"

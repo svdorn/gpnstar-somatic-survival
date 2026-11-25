@@ -15,10 +15,12 @@ deleterious GPN-Star score predicts overall survival.
   mutations and can also be used. Each is used in a pair only when it varies within that pair. There are none by
   default.
 - **Missing values:** patients missing any chosen column are dropped from the pair.
-- **The paper's model:** `--covariates age,sex --strata center,variant_class`, used in the example below.
+- **The paper's model:** `--covariates age,sex --strata center,variant_class --fdr-by cancer`, used in the example
+  below.
 - **Testable pairs:** at least 20 carriers and 10 deaths. A fit is dropped when |log HR| > 5 or SE > 10.
 - **Models and testing:** each GPN-Star model in the input (m447, p243, v100) is fit separately. Their P values are
-  combined with ACAT, and the FDR is Benjamini-Hochberg within each cancer type.
+  combined with ACAT. The FDR is Benjamini-Hochberg over all tested pairs by default, or within the groups chosen
+  with `--fdr-by` (the paper: within each cancer type).
 
 ## Requirements
 
@@ -87,7 +89,7 @@ built-in effect):
 
     Rscript example/make_example_data.R
     Rscript run_carrier_cox.R example/mutations.tsv example/clinical.tsv example/results.tsv \
-        --covariates age,sex --strata center,variant_class
+        --covariates age,sex --strata center,variant_class --fdr-by cancer
 
 ## Options
 
@@ -98,8 +100,11 @@ built-in effect):
 | `--set` | `coding` | Which carriers to test: `coding`, `missense` or `splice` (see Variant sets) |
 | `--covariates` | none | Comma-separated column names, e.g. `age,sex` |
 | `--strata` | none | Comma-separated column names, e.g. `center,variant_class` |
+| `--fdr-by` | none (all pairs) | Comma-separated column names; the FDR is computed separately within each group, e.g. `cancer` |
 
-Column names that don't exist stop the run with `missing columns: ...`.
+Column names that don't exist stop the run with `missing columns: ...`. An `--fdr-by` column must have one value per
+gene-cancer pair: `gene`, `cancer`, or a clinical column that is constant within each cancer type, such as a
+lineage grouping.
 
 **`score_mutations.py mutations.tsv output.tsv [options]`**
 
@@ -159,8 +164,8 @@ for each model.
 
 ## Output: one row per tested gene-cancer pair
 
-`n_carriers`, `n_deaths`, then `HR_*`, `L95_*`, `U95_*` and `P_*` for each model (M = m447, P = p243, V = v100),
-`ACAT_P` and `ACAT_FDR`. The paper reports HRs from GPN-Star (V).
+`gene`, `cancer`, any other `--fdr-by` columns, `n_carriers`, `n_deaths`, then `HR_*`, `L95_*`, `U95_*` and `P_*` for
+each model (M = m447, P = p243, V = v100), `ACAT_P` and `ACAT_FDR`. The paper reports HRs from GPN-Star (V).
 
 ## Reproducing the paper
 
@@ -184,8 +189,8 @@ about 15 minutes from a fast local disk, several hours from a busy network file 
    - mutations are the coding classes in the 633 genes of the IntOGen Compendium of cancer driver genes
      (Martínez-Jiménez et al., *Nat Rev Cancer* 2020; `paper/intogen_compendium_genes.txt`).
 2. **`score_mutations.py --hg19`** adds the GPN-Star scores.
-3. **`run_carrier_cox.R`** runs the paper's model, `--covariates age,sex --strata center,variant_class`, once each
-   with `--set coding`, `missense` and `splice`.
+3. **`run_carrier_cox.R`** runs the paper's model, `--covariates age,sex --strata center,variant_class --fdr-by cancer`,
+   once each with `--set coding`, `missense` and `splice`.
 4. **`paper/compare_results.R`** compares the three results files with `paper/expected/`, the paper's results
    (Supplementary Tables 2, 4 and 5). Values must agree to 0.2%.
 

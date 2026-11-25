@@ -5,14 +5,14 @@
 #
 #   Surv(os_time, os_status) ~ z + <covariates> + strata(<strata>)
 #
-# By default there are no covariates or strata. The paper used
-#   covariates = c("age", "sex"), strata = c("center", "variant_class")   (see the README example).
+# By default there are no covariates or strata, and the FDR is over all tested pairs. The paper used
+#   covariates = c("age", "sex"), strata = c("center", "variant_class"), fdr_by = "cancer"   (see the README example).
 # z is the patient's most deleterious GPN-Star log-likelihood ratio (LLR) in the gene, multiplied by -1
 # and standardized within the pair, so HR > 1 means more deleterious variants go with worse survival
 # (HR per standard deviation of the score).
 # Covariates and strata are column names; each is used in a pair only if it varies within that pair.
-# Each GPN-Star model (m447, p243, v100) is fit separately, the P values are combined with ACAT, and the
-# Benjamini-Hochberg FDR is computed within each cancer type.
+# Each GPN-Star model (m447, p243, v100) is fit separately and the P values are combined with ACAT. The
+# Benjamini-Hochberg FDR is computed over all tested pairs, or separately within each group of fdr_by.
 
 library(survival)
 
@@ -139,13 +139,23 @@ acat <- function(p) {
 
 # Run every gene-cancer pair in `carriers` (one row per patient and gene).
 # covariates / strata: column names (character vectors; character(0) for none).
-carrier_cox <- function(carriers, covariates = character(0), strata = character(0),
+# fdr_by: column names that split the pairs into separate FDR families, e.g. "cancer" (character(0): all pairs
+#   together). Each must have one value per gene-cancer pair; columns other than gene and cancer are added to the
+#   output.
+carrier_cox <- function(carriers, covariates = character(0), strata = character(0), fdr_by = character(0),
                         min_carriers = 20, min_deaths = 10) {
-  require_columns(carriers, c("gene", "cancer", "os_time", "os_status", covariates, strata), "")
+  require_columns(carriers, c("gene", "cancer", "os_time", "os_status", covariates, strata, fdr_by), "")
   carriers$os_status <- os_status_01(carriers$os_status)
   if (!is.numeric(carriers$os_time)) stop("os_time must be numeric", call. = FALSE)
   scores <- SCORES[SCORES %in% names(carriers)]
   pair <- paste(carriers$gene, carriers$cancer, sep = "\t")
+  extra <- setdiff(fdr_by, c("gene", "cancer"))
+  for (k in extra) {
+    n <- tapply(carriers[[k]], pair, function(v) length(unique(v)))
+    if (any(n > 1)) stop(sprintf("fdr_by column '%s' must have one value per gene-cancer pair; it varies in %d pairs ",
+                                 k, sum(n > 1)), sprintf("(e.g. %s)", sub("\t", " / ", names(n)[n > 1][1])),
+                         call. = FALSE)
+  }
   big <- names(which(table(pair) >= min_carriers))
   groups <- split(carriers[pair %in% big, ], pair[pair %in% big])
 
@@ -153,9 +163,10 @@ carrier_cox <- function(carriers, covariates = character(0), strata = character(
     fits <- lapply(scores, function(s) fit_pair(d, s, covariates, strata, min_carriers, min_deaths))
     fits <- fits[!vapply(fits, is.null, logical(1))]
     if (!length(fits)) return(NULL)
-    out <- data.frame(gene = d$gene[1], cancer = d$cancer[1],
-                      n_carriers = max(sapply(fits, `[[`, "n_carriers")),
-                      n_deaths = max(sapply(fits, `[[`, "n_deaths")))
+    out <- data.frame(gene = d$gene[1], cancer = d$cancer[1])
+    for (k in extra) out[[k]] <- d[[k]][1]
+    out$n_carriers <- max(sapply(fits, `[[`, "n_carriers"))
+    out$n_deaths <- max(sapply(fits, `[[`, "n_deaths"))
     for (m in names(scores)) {
       f <- fits[[m]]
       for (k in c("HR", "L95", "U95", "P")) out[[paste0(k, "_", m)]] <- if (is.null(f)) NA else f[[k]]
@@ -168,7 +179,8 @@ carrier_cox <- function(carriers, covariates = character(0), strata = character(
                                   min_carriers, min_deaths), "estimable fit)", call. = FALSE)
 
   res <- do.call(rbind, rows)
-  res$ACAT_FDR <- ave(res$ACAT_P, res$cancer, FUN = function(p) p.adjust(p, method = "BH"))
+  family <- if (length(fdr_by)) do.call(paste, c(res[fdr_by], sep = "\t")) else rep("all", nrow(res))
+  res$ACAT_FDR <- ave(res$ACAT_P, family, FUN = function(p) p.adjust(p, method = "BH"))
   rownames(res) <- NULL
   res[order(res$ACAT_P), ]
 }
