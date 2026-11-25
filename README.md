@@ -25,6 +25,7 @@ deleterious GPN-Star score predicts overall survival.
 - **R** with the `survival` package, for the model.
 - **Python 3** with `polars` (`pip install polars`), only if you need to look up GPN-Star scores. Add `pyliftover`
   if your coordinates are hg19.
+- **R's `data.table` package**, only for reproducing the paper from GENIE (`paper/prepare_genie.R`).
 
 Tested with R 4.3.1 and 4.5.1 (survival 3.8-3), and Python 3.11 with polars 1.31 and 2.1 and pyliftover 0.4.1.
 
@@ -161,15 +162,37 @@ for each model.
 `n_carriers`, `n_deaths`, then `HR_*`, `L95_*`, `U95_*` and `P_*` for each model (M = m447, P = p243, V = v100),
 `ACAT_P` and `ACAT_FDR`. The paper reports HRs from GPN-Star (V).
 
-## The paper's analysis
+## Reproducing the paper
 
-- **Cohort:** AACR Project GENIE v19.0, one sample per patient. UMIAMI was excluded. Cancer types needed at least 50
-  patients and 20 deaths. Genes were the 633 genes of the IntOGen Compendium of cancer driver genes.
-- **Scores:** GENIE mutations (hg19) were scored with `score_mutations.py --hg19` (path B).
-- **Model:** `--covariates age,sex --strata center,variant_class`, run separately with `--set coding`, `missense` and
-  `splice`.
+The paper's results can be rebuilt from the raw AACR Project GENIE 19.0-public release (Synapse syn72382128). GENIE
+data are available under AACR's terms of access and are not redistributed here. You need three files from the
+release, in one folder: `data_clinical_patient.txt`, `data_clinical_sample.txt` and `data_mutations_extended.txt`.
+You also need R's `data.table` package and a local copy of the GPN-Star scores (see path B).
 
-GENIE data are available from AACR Project GENIE under its terms of access and are not redistributed here.
+    bash paper/reproduce.sh genie-19.0-public paper_out gpn_star_scores/data
+
+It should end with `PASS: reproduces the paper's results`. Most of the time goes into reading the GPN-Star scores:
+about 15 minutes from a fast local disk, several hours from a busy network file system. The steps:
+
+1. **`paper/prepare_genie.R`** builds `paper_out/clinical.tsv` and `paper_out/mutations.tsv`:
+   - one sample per patient: a tumor sample before cfDNA, then the earliest sequenced;
+   - age at sequencing, with GENIE's `>89` as 90 and `<18` as 17;
+   - overall survival from sequencing, from GENIE's intervals from birth to death or last contact;
+   - patients without age, sex, cancer type or a survival time above 0 are dropped;
+   - UMIAMI is excluded, because its tumor-only sequencing reports germline variants as somatic;
+   - cancer types need at least 50 patients and 20 deaths;
+   - mutations are the coding classes in the 633 genes of the IntOGen Compendium of cancer driver genes
+     (Martínez-Jiménez et al., *Nat Rev Cancer* 2020; `paper/intogen_compendium_genes.txt`).
+2. **`score_mutations.py --hg19`** adds the GPN-Star scores.
+3. **`run_carrier_cox.R`** runs the paper's model, `--covariates age,sex --strata center,variant_class`, once each
+   with `--set coding`, `missense` and `splice`.
+4. **`paper/compare_results.R`** compares the three results files with `paper/expected/`, the paper's results
+   (Supplementary Tables 2, 4 and 5). Values must agree to 0.2%.
+
+`clinical.tsv` holds 187,781 patients in 59 cancer types. The paper reports 186,185 patients in 53 cancer types:
+those with at least one gene-cancer pair that could be tested. The other six types contribute no tested pairs, so
+they don't change the results.
+
 GPN-Star scores: Ye et al., *Nature* (2026), released under Apache-2.0.
 
 ## License
